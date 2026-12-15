@@ -136,7 +136,8 @@ const fmtPct = v => v == null ? '—' : Math.round(v * 100) + '%';
 const fmtNum = v => v == null ? '—' : (+v).toFixed(1).replace('.', ',');
 let data, idx = 0, focus = -1, timer = null;
 
-fetch('data.json').then(r => r.json()).then(d => {
+// no-cache: the browser must revalidate data.json, so a new deploy never pairs new page code with old data
+fetch('data.json', { cache: 'no-cache' }).then(r => r.json()).then(d => {
   data = d;
   const s = document.getElementById('slider');
   s.max = d.snapshots.length - 1;
@@ -310,6 +311,11 @@ function drawZones(z) {
   const C = 36, W = (x1 - x0) * C, H = (y1 - y0) * C;
   const px = x => (x - x0) * C, py = y => (y1 - y) * C;
   const totalPop = z.reduce((a, r) => a + (r[4] || 0), 0);
+  if (zmode !== 'late' && !totalPop) {
+    document.getElementById('zones').innerHTML = '<p class="muted">Estos datos no traen población. Recarga la página para cargar la versión nueva.</p>';
+    document.getElementById('zlegend').textContent = '';
+    return;
+  }
   const val = ([x, y, o, l, p]) => zmode === 'pop' ? p : zmode === 'demand' ? (p ? o * 1000 / p : 0) : (o ? l / o : 0);
   const maxV = Math.max(...z.map(val), 1e-9);
   const color = zmode === 'pop' ? 'var(--accent)' : zmode === 'demand' ? '#a371f7' : 'var(--bad)';
