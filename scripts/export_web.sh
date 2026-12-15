@@ -36,6 +36,19 @@ select json_build_object(
                  from staging.stg_orders group by 1, 2) c
         on c.pickup_warehouse_id = w.warehouse_id and c.ts = m.ts
       group by 1) p),
+  'service', (select json_build_object(
+      'level', service_level, 'rate', service_rate, 'sla_today', sla_rate_today, 'sla_60', sla_rate_last_60m,
+      'open', open_orders, 'at_risk', open_orders_at_risk, 'cycle', cycle_min_avg,
+      'worst', worst_warehouse, 'worst_sla', worst_warehouse_sla,
+      'top', top_friction_last_60m, 'top_min', top_friction_minutes_last_60m, 'events', active_events)
+      from marts.agg_service_status),
+  'friction', (select coalesce(json_agg(json_build_object(
+      'wh', warehouse_name, 'cause', primary_friction, 'orders', late_orders, 'min', minutes_late)
+      order by minutes_late desc), '[]'::json) from marts.agg_friction),
+  'zones', (select json_agg(json_build_array(x, y, orders, late_orders) order by y desc, x)
+      from marts.agg_zone_service),
+  'hourly', (select coalesce(json_agg(json_build_array(to_char(hour, 'HH24'), orders, sla_rate) order by hour), '[]'::json)
+      from marts.agg_service_hourly),
   'forecast', (select json_agg(per_wh order by warehouse_id) from (
       select warehouse_id, json_agg(forecast_orders_per_min order by ts) as per_wh
       from marts.fct_forecast_minute group by 1) f),
@@ -48,7 +61,8 @@ SQL
 
 tmp=$(mktemp)
 {
-  printf '{"generated_for":"2025-01-01","step_min":30,"snapshots":['
+  printf '{"generated_for":"2025-01-01","step_min":30,"warehouse_cells":%s,"snapshots":[' \
+    "$(q "select json_agg(json_build_array(name, lon, lat) order by warehouse_id) from staging.stg_warehouses")"
   first=1
   for h in $(seq 7 21); do
     for m in 00 30; do

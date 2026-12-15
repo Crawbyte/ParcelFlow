@@ -4,9 +4,9 @@ Actualizado: 15 de diciembre de 2026.
 
 ## Funciona
 - Seed SQL determinista (7 días de historia, `setseed`) y reproducible entre corridas.
-- `dbt build`: 11 modelos y 39 pruebas en verde contra Postgres 16.
+- `dbt build`: 15 modelos y 38 pruebas en verde contra Postgres 16.
 - Pruebas de humo: conexión, datos, columnas de KPI y que el pronóstico y los pedidos se muevan con el reloj.
-- Tablero web estático en `docs/` generado desde los marts.
+- Tablero web estático en `docs/` generado desde los marts, con estado general del servicio (semáforo y franja del día) y puntos críticos de fricción por causa, bodega, zona y hora.
 - CI sin Docker: Postgres como servicio de GitHub Actions, dbt con pip.
 
 ## Corregido en esta versión

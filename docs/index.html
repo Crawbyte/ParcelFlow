@@ -38,6 +38,22 @@
   svg { width:100%; height:auto; display:block; }
   .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
   .sw { display:inline-block; width:12px; height:12px; border-radius:2px; vertical-align:-1px; margin-right:5px; }
+  .svc { border-left:6px solid var(--muted); }
+  .svc.normal { border-left-color:var(--ok); } .svc.at_risk { border-left-color:var(--warn); } .svc.critical { border-left-color:var(--bad); }
+  .svchead { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .pill { font-weight:700; padding:4px 12px; border-radius:14px; color:#fff; background:var(--muted); }
+  .pill.normal { background:var(--ok); } .pill.at_risk { background:var(--warn); } .pill.critical { background:var(--bad); }
+  .svctxt { font-size:16px; }
+  .kpis.k5 { grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); }
+  .timeline { display:flex; gap:2px; margin-top:12px; }
+  .timeline button { flex:1; height:22px; padding:0; border-radius:3px; background:var(--line); border:2px solid transparent; }
+  .timeline button.normal { background:var(--ok); } .timeline button.at_risk { background:var(--warn); } .timeline button.critical { background:var(--bad); }
+  .timeline button.on { border-color:var(--text); }
+  .tlaxis { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin-top:3px; }
+  table.mx { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+  table.mx th, table.mx td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; }
+  table.mx th:first-child, table.mx td:first-child { text-align:left; }
+  .scope { display:flex; gap:6px; margin:0 0 10px; }
   footer { color:var(--muted); font-size:13px; }
   a { color:var(--accent); }
 </style>
@@ -54,6 +70,33 @@
       <button id="play">▶ Reproducir</button>
     </div>
     <p class="muted" id="status" style="margin:10px 0 0"></p>
+  </section>
+
+  <section class="panel svc" id="svc">
+    <div class="svchead"><span class="pill" id="svcpill">—</span><span class="svctxt" id="svctxt"></span></div>
+    <div class="kpis k5" id="svckpis"></div>
+    <div class="timeline" id="timeline" aria-label="Nivel de servicio durante el día"></div>
+    <div class="tlaxis" id="tlaxis"></div>
+    <p class="muted" style="margin:8px 0 0;font-size:13px">Verde: 90% o más a tiempo. Amarillo: 80% a 89%. Rojo: menos de 80%. Se mide con lo entregado en la última hora y lo que se proyecta para los pedidos abiertos. Toca una barra para ir a esa hora.</p>
+  </section>
+
+  <section class="panel">
+    <h3 style="margin:0 0 8px">Puntos críticos de fricción: por qué se atrasan los pedidos</h3>
+    <div class="scope" id="scope"></div>
+    <div id="friction"></div>
+    <div id="matrix" style="margin-top:12px"></div>
+  </section>
+
+  <section class="grid">
+    <div class="panel">
+      <h3 style="margin:0 0 8px">Dónde: atrasos por zona</h3>
+      <div id="zones"></div>
+      <p class="muted" style="margin:6px 0 0;font-size:13px">Cada cuadro es una zona de entrega; más rojo = mayor parte de sus pedidos atrasados. Los círculos son las bodegas.</p>
+    </div>
+    <div class="panel">
+      <h3 style="margin:0 0 8px">Cuándo: a tiempo por hora prometida</h3>
+      <div id="hourly"></div>
+    </div>
   </section>
 
   <section class="grid" id="cards"></section>
@@ -81,6 +124,11 @@
 </main>
 <script>
 const EVENT_NAMES = { depot_down: 'Bodega caída', route_closed: 'Rutas cerradas', weather_slowdown: 'Clima lento' };
+const LEVEL = { normal: 'Normal', at_risk: 'En riesgo', critical: 'Crítico', no_data: 'Sin datos' };
+const CAUSE = { depot_down: 'Bodega caída', route_closed: 'Rutas cerradas', weather_slowdown: 'Clima lento', long_distance: 'Distancia larga', slow_prep: 'Preparación lenta', combined_load: 'Carga combinada' };
+const CAUSE_COLOR = { depot_down: 'var(--bad)', route_closed: '#a371f7', weather_slowdown: '#39c5cf', long_distance: 'var(--warn)', slow_prep: '#db61a2', combined_load: 'var(--muted)' };
+const WH_OP = [1, .7, .45];
+let scope = 'hour';
 const SEV = { low: 'baja', medium: 'media', high: 'alta' };
 const fmtPct = v => v == null ? '—' : Math.round(v * 100) + '%';
 const fmtNum = v => v == null ? '—' : (+v).toFixed(1).replace('.', ',');
@@ -103,6 +151,25 @@ fetch('data.json').then(r => r.json()).then(d => {
     b.onclick = () => { focus = i - 1; render(); };
     tabs.appendChild(b);
   });
+  const tl = document.getElementById('timeline');
+  d.snapshots.forEach((x, i) => {
+    const b = document.createElement('button');
+    b.className = x.service.level;
+    b.title = `${x.clock} · ${LEVEL[x.service.level]}${x.service.rate == null ? '' : ' · ' + fmtPct(x.service.rate) + ' a tiempo'}`;
+    b.setAttribute('aria-label', b.title);
+    b.onclick = () => { idx = i; s.value = i; render(); };
+    tl.appendChild(b);
+  });
+  const ticks = d.snapshots.filter((x, i) => i % 4 === 0).map(x => `<span>${x.clock}</span>`);
+  document.getElementById('tlaxis').innerHTML = ticks.join('') + `<span>${d.snapshots[d.snapshots.length - 1].clock}</span>`;
+  const sc = document.getElementById('scope');
+  [['hour', 'Última hora'], ['day', 'Día hasta ahora']].forEach(([k, n]) => {
+    const b = document.createElement('button');
+    b.textContent = n; b.dataset.k = k;
+    b.onclick = () => { scope = k; render(); };
+    sc.appendChild(b);
+  });
+  sc.className += ' tabs';
   render();
 }).catch(() => { document.getElementById('status').textContent = 'No se pudo cargar data.json.'; });
 
@@ -123,6 +190,11 @@ function render() {
   const st = s.status || {};
   document.getElementById('status').textContent =
     `Pedidos del día hasta ahora: ${(st.delivered||0)+(st.in_progress||0)+(st.preparing||0)} · entregados ${st.delivered||0} · en ruta ${st.in_progress||0} · en preparación ${st.preparing||0}`;
+
+  renderService(s);
+  renderFriction(s);
+  drawZones(s.zones);
+  drawHourly(s.hourly);
 
   const active = new Set(s.events.filter(e => e.warehouse).map(e => e.warehouse));
   document.getElementById('cards').innerHTML = s.warehouses.map(w => `
@@ -147,6 +219,121 @@ function render() {
   document.getElementById('events').innerHTML = s.events.length
     ? s.events.map(e => `<li><b>${EVENT_NAMES[e.type] || e.type}</b> (severidad ${SEV[e.severity] || e.severity}), de ${e.from} a ${e.to}${e.warehouse ? ' en ' + s.warehouses.find(w => w.id === e.warehouse).name : ''}</li>`).join('')
     : '<li class="muted">Ninguno a esta hora.</li>';
+}
+
+function renderService(s) {
+  const v = s.service, lv = v.level || 'no_data';
+  document.getElementById('svc').className = 'panel svc ' + lv;
+  const pill = document.getElementById('svcpill');
+  pill.className = 'pill ' + lv; pill.textContent = LEVEL[lv];
+  let t;
+  if (lv === 'no_data') t = 'Todavía no hay pedidos suficientes para medir el servicio.';
+  else {
+    const proj = v.open >= 10 && v.sla_60 != null && v.rate < v.sla_60;
+    t = proj
+      ? `Se proyecta que solo ${fmtPct(v.rate)} de los pedidos abiertos llegue a tiempo: ${v.at_risk} de ${v.open} van tarde.`
+      : `${fmtPct(v.rate)} de los pedidos llega a tiempo ahora.`;
+    if (v.worst && v.worst_sla != null && v.worst_sla < 0.9) t += ` La bodega con peor resultado del día es ${v.worst}: ${fmtPct(v.worst_sla)} a tiempo, incluidos sus pedidos abiertos.`;
+    if (v.top && v.top_min > 0) t += ` Principal causa de atraso en la última hora: ${CAUSE[v.top] || v.top}.`;
+  }
+  document.getElementById('svctxt').textContent = t;
+  const k = (val, l, cls) => `<div class="kpi"><div class="v"${cls ? ` style="color:var(--${cls})"` : ''}>${val}</div><div class="l">${l}</div></div>`;
+  document.getElementById('svckpis').innerHTML =
+    k(fmtPct(v.sla_60), 'a tiempo, última hora') +
+    k(fmtPct(v.sla_today), 'a tiempo en el día') +
+    k(v.open ?? 0, 'pedidos abiertos') +
+    k(v.at_risk ?? 0, 'abiertos que llegarán tarde', v.at_risk > 0 ? 'bad' : '') +
+    k(fmtNum(v.cycle), 'min por pedido') +
+    k(v.events ?? 0, 'eventos activos', v.events > 0 ? 'warn' : '');
+  document.querySelectorAll('#timeline button').forEach((b, i) => b.classList.toggle('on', i === idx));
+}
+
+function frictionRows(s) {
+  if (scope === 'day') return s.friction;
+  // last hour: difference against the snapshot 60 minutes earlier
+  const prev = data.snapshots[idx - Math.round(60 / (data.step_min || 30))];
+  if (!prev) return s.friction;
+  const key = r => r.wh + '|' + r.cause, before = new Map(prev.friction.map(r => [key(r), r]));
+  return s.friction.map(r => { const b = before.get(key(r)); return { ...r, orders: r.orders - (b ? b.orders : 0), min: r.min - (b ? b.min : 0) }; })
+    .filter(r => r.min > 0 || r.orders > 0);
+}
+
+function renderFriction(s) {
+  document.querySelectorAll('#scope button').forEach(b => b.classList.toggle('on', b.dataset.k === scope));
+  const rows = frictionRows(s);
+  const whs = s.warehouses.map(w => w.name);
+  const byCause = {};
+  rows.forEach(r => { (byCause[r.cause] ||= { total: 0, orders: 0, parts: {} }); byCause[r.cause].total += r.min; byCause[r.cause].orders += r.orders; byCause[r.cause].parts[r.wh] = (byCause[r.cause].parts[r.wh] || 0) + r.min; });
+  const causes = Object.keys(byCause).sort((a, b) => byCause[b].total - byCause[a].total);
+  const el = document.getElementById('friction');
+  if (!causes.length) {
+    el.innerHTML = `<p class="muted">Sin pedidos atrasados ${scope === 'hour' ? 'en la última hora' : 'hasta ahora'}.</p>`;
+    document.getElementById('matrix').innerHTML = ''; return;
+  }
+  const max = byCause[causes[0]].total, W = 960, rowH = 30, L = 170, R = 150;
+  let g = '';
+  causes.forEach((c, i) => {
+    const y = i * rowH + 4; let x = L;
+    g += `<text x="0" y="${y + 17}" font-size="13" fill="var(--text)">${CAUSE[c] || c}</text>`;
+    whs.forEach((w, j) => {
+      const m = byCause[c].parts[w] || 0; if (!m) return;
+      const bw = m / max * (W - L - R);
+      g += `<rect x="${x}" y="${y}" width="${Math.max(bw, 2)}" height="${rowH - 8}" fill="${CAUSE_COLOR[c]}" opacity="${WH_OP[j]}"><title>${CAUSE[c]} · ${w}: ${m} min</title></rect>`;
+      if (bw > 44) g += `<text x="${x + 6}" y="${y + 16}" font-size="11" fill="#fff">${w}</text>`;
+      x += bw;
+    });
+    g += `<text x="${x + 8}" y="${y + 17}" font-size="12" fill="var(--muted)">${byCause[c].total} min · ${byCause[c].orders} ${byCause[c].orders === 1 ? 'pedido' : 'pedidos'}</text>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${causes.length * rowH + 4}" role="img" aria-label="Minutos de atraso por causa y bodega">${g}</svg>` +
+    `<p class="muted" style="margin:4px 0 0;font-size:13px">Minutos de atraso sumados por causa principal. Tonos de cada barra: ${whs.join(', ')} (de más fuerte a más claro).</p>`;
+  const cell = (w, c) => rows.filter(r => r.wh === w && r.cause === c).reduce((a, r) => a + r.min, 0);
+  const tot = whs.map(w => rows.filter(r => r.wh === w).reduce((a, r) => a + r.min, 0));
+  const hi = Math.max(...rows.map(r => r.min));
+  document.getElementById('matrix').innerHTML = `<table class="mx"><thead><tr><th>Causa</th>${whs.map(w => `<th>${w}</th>`).join('')}</tr></thead><tbody>` +
+    causes.map(c => `<tr><td>${CAUSE[c] || c}</td>${whs.map(w => { const m = cell(w, c); return `<td style="${m && m === hi ? 'color:var(--bad);font-weight:700' : ''}">${m ? m + ' min' : '·'}</td>`; }).join('')}</tr>`).join('') +
+    `<tr><td><b>Total</b></td>${tot.map(t => `<td><b>${t ? t + ' min' : '·'}</b></td>`).join('')}</tr></tbody></table>`;
+}
+
+function drawZones(z) {
+  const xs = z.map(r => r[0]), ys = z.map(r => r[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs) + 1, y0 = Math.min(...ys), y1 = Math.max(...ys) + 1;
+  const C = 36, W = (x1 - x0) * C, H = (y1 - y0) * C;
+  const px = x => (x - x0) * C, py = y => (y1 - y) * C;
+  let g = '';
+  z.forEach(([x, y, o, l]) => {
+    const r = o ? l / o : 0;
+    const fill = o === 0 ? 'var(--panel)' : l === 0 ? 'var(--ok)' : 'var(--bad)';
+    const op = o === 0 ? 1 : l === 0 ? 0.18 : 0.25 + 0.75 * r;
+    g += `<rect x="${px(x) + 1}" y="${py(y + 1) + 1}" width="${C - 2}" height="${C - 2}" rx="3" fill="${fill}" opacity="${op}" stroke="var(--line)"><title>Zona (${x}, ${y}): ${o} pedidos, ${l} atrasados</title></rect>`;
+    if (l) g += `<text x="${px(x) + C / 2}" y="${py(y + 1) + C / 2 + 4}" text-anchor="middle" font-size="11" fill="var(--text)">${l}</text>`;
+  });
+  (data.warehouse_cells || []).forEach(([n, lon, lat]) => {
+    g += `<circle cx="${px(lon)}" cy="${py(lat)}" r="7" fill="var(--accent)" stroke="var(--bg)" stroke-width="2"/>` +
+         `<text x="${px(lon) + 10}" y="${py(lat) - 8}" font-size="12" font-weight="600" fill="var(--text)">${n}</text>`;
+  });
+  document.getElementById('zones').innerHTML = `<svg viewBox="-2 -2 ${W + 4} ${H + 4}" role="img" aria-label="Mapa de atrasos por zona">${g}</svg>`;
+}
+
+function drawHourly(h) {
+  const el = document.getElementById('hourly');
+  if (!h.length) { el.innerHTML = '<p class="muted">Sin pedidos aún.</p>'; return; }
+  const W = 460, H = 220, P = { l: 34, r: 6, t: 10, b: 24 };
+  const n = h.length, bw = (W - P.l - P.r) / n;
+  const y = v => H - P.b - v * (H - P.t - P.b);
+  let g = '';
+  [0, 0.5, 0.8, 0.9, 1].forEach(t => {
+    const dash = t === 0.9 || t === 0.8 ? ' stroke-dasharray="4 4"' : '';
+    g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"${dash}/><text x="${P.l - 4}" y="${y(t) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${Math.round(t * 100)}%</text>`;
+  });
+  h.forEach(([hr, o, r], i) => {
+    const c = r == null ? 'var(--muted)' : r >= 0.9 ? 'var(--ok)' : r >= 0.8 ? 'var(--warn)' : 'var(--bad)';
+    const x = P.l + i * bw + bw * 0.15;
+    g += `<rect x="${x}" y="${y(r || 0)}" width="${bw * 0.7}" height="${H - P.b - y(r || 0)}" fill="${c}"><title>${hr}:00 · ${o} pedidos · ${fmtPct(r)} a tiempo</title></rect>`;
+    if (n <= 16 || i % 2 === 0) g += `<text x="${x + bw * 0.35}" y="${H - 8}" text-anchor="middle" font-size="10" fill="var(--muted)">${hr}h</text>`;
+  });
+  const worst = h.filter(r => r[2] != null).reduce((a, r) => r[2] < a[2] ? r : a);
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Porcentaje a tiempo por hora">${g}</svg>` +
+    `<p class="muted" style="margin:6px 0 0;font-size:13px">Peor hora hasta ahora: ${worst[0]}:00, con ${fmtPct(worst[2])} a tiempo de ${worst[1]} pedidos. Líneas punteadas: 80% y 90%.</p>`;
 }
 
 function drawChart(past, fc, act) {

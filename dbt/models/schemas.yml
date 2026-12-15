@@ -52,6 +52,26 @@ models:
     columns:
       - name: warehouse_id
         tests: [unique, not_null]
+  - name: agg_service_status
+    columns:
+      - name: service_level
+        tests:
+          - not_null
+          - accepted_values: {values: ['normal', 'at_risk', 'critical', 'no_data']}
+  - name: agg_friction
+    columns:
+      - name: primary_friction
+        tests:
+          - not_null
+          - accepted_values: {values: ['depot_down', 'route_closed', 'weather_slowdown', 'long_distance', 'slow_prep', 'combined_load']}
+  - name: agg_zone_service
+    columns:
+      - name: cell_id
+        tests: [unique, not_null]
+  - name: agg_service_hourly
+    columns:
+      - name: hour
+        tests: [unique, not_null]
   - name: agg_kpis_vehicle
     columns:
       - name: vehicle_id
