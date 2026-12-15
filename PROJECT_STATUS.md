@@ -4,12 +4,13 @@ Actualizado: 15 de diciembre de 2026.
 
 ## Funciona
 - Seed SQL determinista (7 días de historia, `setseed`) y reproducible entre corridas.
-- `dbt build`: 15 modelos y 38 pruebas en verde contra Postgres 16.
+- `dbt build`: 15 modelos y 40 pruebas en verde contra Postgres 16.
 - Pruebas de humo: conexión, datos, columnas de KPI y que el pronóstico y los pedidos se muevan con el reloj.
-- Tablero web estático en `docs/` generado desde los marts, con estado general del servicio (semáforo y franja del día) y puntos críticos de fricción por causa, bodega, zona y hora.
+- Tablero web estático en `docs/` generado desde los marts, con estado general del servicio (semáforo y franja del día) y puntos críticos de fricción por causa, bodega, zona y hora, y mapa de calor de población simulada.
 - CI sin Docker: Postgres como servicio de GitHub Actions, dbt con pip.
 
 ## Corregido en esta versión
+- El pronóstico llegaba tarde a cada hora punta (error de 40,7% de los pedidos en el día); ahora sigue el perfil por hora ajustado por el ritmo reciente (12,5%).
 - `stg_events` leía columnas que no existían en `raw.raw_events`; dbt fallaba y 5 de 11 modelos no se creaban.
 - Los esquemas quedaban como `marts_marts` y `marts_staging`; ahora son `marts` y `staging`.
 - `fct_vehicle_trips` duplicaba cada pedido por cada evento (join sin condición) y podía dar tiempos de preparación negativos.

@@ -89,9 +89,10 @@
 
   <section class="grid">
     <div class="panel">
-      <h3 style="margin:0 0 8px">Dónde: atrasos por zona</h3>
+      <h3 style="margin:0 0 8px">Dónde: población, demanda y atrasos por zona</h3>
+      <div class="tabs" id="zmode"></div>
       <div id="zones"></div>
-      <p class="muted" style="margin:6px 0 0;font-size:13px">Cada cuadro es una zona de entrega; más rojo = mayor parte de sus pedidos atrasados. Los círculos son las bodegas.</p>
+      <p class="muted" style="margin:6px 0 0;font-size:13px" id="zlegend"></p>
     </div>
     <div class="panel">
       <h3 style="margin:0 0 8px">Cuándo: a tiempo por hora prometida</h3>
@@ -118,7 +119,7 @@
   </section>
 
   <footer>
-    <p><b>Cómo se calcula.</b> Cada KPI es una vista de dbt que se evalúa "a la hora" del reloj de simulación: al mover el reloj cambian los pedidos visibles, su estado y las métricas, sin recalcular tablas. El pronóstico combina el ritmo de las últimas 2 horas (70%) con el promedio de la misma hora en los 6 días anteriores (30%). A tiempo = entregado dentro de la promesa de 30 minutos.</p>
+    <p><b>Cómo se calcula.</b> Cada KPI es una vista de dbt que se evalúa "a la hora" del reloj de simulación: al mover el reloj cambian los pedidos visibles, su estado y las métricas, sin recalcular tablas. El pronóstico parte del promedio de cada hora en los días anteriores y lo ajusta según cuántos pedidos llegaron en las últimas 2 horas frente a lo esperado; así sigue las horas punta en vez de llegar tarde a ellas. A tiempo = entregado dentro de la promesa de 30 minutos.</p>
     <p>Esta página se genera con <code>scripts/export_web.sh</code> a partir de los modelos de dbt. Código: <a href="https://github.com/Crawbyte/ParcelFlow">github.com/Crawbyte/ParcelFlow</a></p>
   </footer>
 </main>
@@ -128,7 +129,8 @@ const LEVEL = { normal: 'Normal', at_risk: 'En riesgo', critical: 'Crítico', no
 const CAUSE = { depot_down: 'Bodega caída', route_closed: 'Rutas cerradas', weather_slowdown: 'Clima lento', long_distance: 'Distancia larga', slow_prep: 'Preparación lenta', combined_load: 'Carga combinada' };
 const CAUSE_COLOR = { depot_down: 'var(--bad)', route_closed: '#a371f7', weather_slowdown: '#39c5cf', long_distance: 'var(--warn)', slow_prep: '#db61a2', combined_load: 'var(--muted)' };
 const WH_OP = [1, .7, .45];
-let scope = 'hour';
+let scope = 'hour', zmode = 'pop';
+const ZMODES = [['pop', 'Población'], ['demand', 'Pedidos por mil hab.'], ['late', 'Atrasos']];
 const SEV = { low: 'baja', medium: 'media', high: 'alta' };
 const fmtPct = v => v == null ? '—' : Math.round(v * 100) + '%';
 const fmtNum = v => v == null ? '—' : (+v).toFixed(1).replace('.', ',');
@@ -170,6 +172,13 @@ fetch('data.json').then(r => r.json()).then(d => {
     sc.appendChild(b);
   });
   sc.className += ' tabs';
+  const zm = document.getElementById('zmode');
+  ZMODES.forEach(([k, n]) => {
+    const b = document.createElement('button');
+    b.textContent = n; b.dataset.k = k;
+    b.onclick = () => { zmode = k; render(); };
+    zm.appendChild(b);
+  });
   render();
 }).catch(() => { document.getElementById('status').textContent = 'No se pudo cargar data.json.'; });
 
@@ -295,23 +304,37 @@ function renderFriction(s) {
 }
 
 function drawZones(z) {
+  document.querySelectorAll('#zmode button').forEach(b => b.classList.toggle('on', b.dataset.k === zmode));
   const xs = z.map(r => r[0]), ys = z.map(r => r[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs) + 1, y0 = Math.min(...ys), y1 = Math.max(...ys) + 1;
   const C = 36, W = (x1 - x0) * C, H = (y1 - y0) * C;
   const px = x => (x - x0) * C, py = y => (y1 - y) * C;
+  const totalPop = z.reduce((a, r) => a + (r[4] || 0), 0);
+  const val = ([x, y, o, l, p]) => zmode === 'pop' ? p : zmode === 'demand' ? (p ? o * 1000 / p : 0) : (o ? l / o : 0);
+  const maxV = Math.max(...z.map(val), 1e-9);
+  const color = zmode === 'pop' ? 'var(--accent)' : zmode === 'demand' ? '#a371f7' : 'var(--bad)';
   let g = '';
-  z.forEach(([x, y, o, l]) => {
-    const r = o ? l / o : 0;
-    const fill = o === 0 ? 'var(--panel)' : l === 0 ? 'var(--ok)' : 'var(--bad)';
-    const op = o === 0 ? 1 : l === 0 ? 0.18 : 0.25 + 0.75 * r;
-    g += `<rect x="${px(x) + 1}" y="${py(y + 1) + 1}" width="${C - 2}" height="${C - 2}" rx="3" fill="${fill}" opacity="${op}" stroke="var(--line)"><title>Zona (${x}, ${y}): ${o} pedidos, ${l} atrasados</title></rect>`;
-    if (l) g += `<text x="${px(x) + C / 2}" y="${py(y + 1) + C / 2 + 4}" text-anchor="middle" font-size="11" fill="var(--text)">${l}</text>`;
+  z.forEach(r => {
+    const [x, y, o, l, p] = r, v = val(r);
+    let fill = color, op = 0.08 + 0.92 * v / maxV;
+    if (zmode === 'late' && o === 0) { fill = 'var(--panel)'; op = 1; }
+    else if (zmode === 'late' && l === 0) { fill = 'var(--ok)'; op = 0.18; }
+    const tip = `Zona (${x}, ${y}): ${(p || 0).toLocaleString('es-CL')} habitantes, ${o} ${o === 1 ? 'pedido' : 'pedidos'}, ${l} ${l === 1 ? 'atrasado' : 'atrasados'}`;
+    g += `<rect x="${px(x) + 1}" y="${py(y + 1) + 1}" width="${C - 2}" height="${C - 2}" rx="3" fill="${fill}" opacity="${op.toFixed(3)}" stroke="var(--line)"><title>${tip}</title></rect>`;
+    const lab = zmode === 'pop' ? (p >= 1000 ? (p / 1000).toFixed(1).replace('.', ',') + 'k' : p) : zmode === 'demand' ? (o ? (o * 1000 / p).toFixed(1).replace('.', ',') : '') : (l || '');
+    if (lab !== '' && lab !== 0) g += `<text x="${px(x) + C / 2}" y="${py(y + 1) + C / 2 + 4}" text-anchor="middle" font-size="10" fill="var(--text)">${lab}</text>`;
   });
   (data.warehouse_cells || []).forEach(([n, lon, lat]) => {
-    g += `<circle cx="${px(lon)}" cy="${py(lat)}" r="7" fill="var(--accent)" stroke="var(--bg)" stroke-width="2"/>` +
+    g += `<circle cx="${px(lon)}" cy="${py(lat)}" r="7" fill="var(--text)" stroke="var(--bg)" stroke-width="2"/>` +
          `<text x="${px(lon) + 10}" y="${py(lat) - 8}" font-size="12" font-weight="600" fill="var(--text)">${n}</text>`;
   });
-  document.getElementById('zones').innerHTML = `<svg viewBox="-2 -2 ${W + 4} ${H + 4}" role="img" aria-label="Mapa de atrasos por zona">${g}</svg>`;
+  document.getElementById('zones').innerHTML = `<svg viewBox="-2 -2 ${W + 4} ${H + 4}" role="img" aria-label="Mapa de calor por zona">${g}</svg>`;
+  const legends = {
+    pop: `Población simulada: ${totalPop.toLocaleString('es-CL')} habitantes en 100 zonas de 1 km². Más intenso = más gente; los pedidos se reparten según esta población.`,
+    demand: 'Pedidos del día hasta ahora por cada mil habitantes de la zona. Más intenso = más demanda por persona.',
+    late: 'Atrasos del día hasta ahora: más rojo = mayor parte de los pedidos de la zona llegó tarde; verde = todos a tiempo.'
+  };
+  document.getElementById('zlegend').textContent = legends[zmode] + ' Los círculos son las bodegas.';
 }
 
 function drawHourly(h) {

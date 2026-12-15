@@ -45,7 +45,7 @@ select json_build_object(
   'friction', (select coalesce(json_agg(json_build_object(
       'wh', warehouse_name, 'cause', primary_friction, 'orders', late_orders, 'min', minutes_late)
       order by minutes_late desc), '[]'::json) from marts.agg_friction),
-  'zones', (select json_agg(json_build_array(x, y, orders, late_orders) order by y desc, x)
+  'zones', (select json_agg(json_build_array(x, y, orders, late_orders, population) order by y desc, x)
       from marts.agg_zone_service),
   'hourly', (select coalesce(json_agg(json_build_array(to_char(hour, 'HH24'), orders, sla_rate) order by hour), '[]'::json)
       from marts.agg_service_hourly),

@@ -16,6 +16,8 @@ models:
     columns:
       - name: cell_id
         tests: [unique, not_null]
+      - name: population
+        tests: [not_null]
   - name: stg_orders
     columns:
       - name: order_id
