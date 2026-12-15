@@ -11,9 +11,7 @@ models:
       - name: warehouse_id
         tests:
           - not_null
-          - relationships:
-              to: ref('stg_warehouses')
-              field: warehouse_id
+          - relationships: {to: ref('stg_warehouses'), field: warehouse_id}
   - name: stg_grid
     columns:
       - name: cell_id
@@ -25,20 +23,36 @@ models:
       - name: pickup_warehouse_id
         tests:
           - not_null
-          - relationships:
-              to: ref('stg_warehouses')
-              field: warehouse_id
+          - relationships: {to: ref('stg_warehouses'), field: warehouse_id}
       - name: dropoff_cell_id
         tests:
           - not_null
-          - relationships:
-              to: ref('stg_grid')
-              field: cell_id
+          - relationships: {to: ref('stg_grid'), field: cell_id}
   - name: stg_events
     columns:
       - name: event_id
         tests: [unique, not_null]
+      - name: event_type
+        tests:
+          - accepted_values: {values: ['depot_down', 'route_closed', 'weather_slowdown']}
+      - name: severity
+        tests:
+          - accepted_values: {values: ['low', 'medium', 'high']}
   - name: fct_orders
     columns:
       - name: order_id
+        tests: [unique, not_null]
+      - name: status_asof
+        tests:
+          - accepted_values: {values: ['preparing', 'in_progress', 'delivered']}
+      - name: vehicle_id
+        tests:
+          - relationships: {to: ref('stg_vehicles'), field: vehicle_id}
+  - name: agg_kpis_warehouse
+    columns:
+      - name: warehouse_id
+        tests: [unique, not_null]
+  - name: agg_kpis_vehicle
+    columns:
+      - name: vehicle_id
         tests: [unique, not_null]

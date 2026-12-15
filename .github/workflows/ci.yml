@@ -2,48 +2,60 @@ name: ParcelFlow CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
-  test:
+  build:
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: parcelflow
+          POSTGRES_PASSWORD: parcelflow
+          POSTGRES_DB: parcelflow
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U parcelflow -d parcelflow"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PGHOST: localhost
+      PGUSER: parcelflow
+      PGPASSWORD: parcelflow
+      PGDATABASE: parcelflow
+      DBT_HOST: localhost
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-      
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
-      
-      - name: Start PostgreSQL container
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dbt
+        run: pip install -r requirements.txt
+
+      - name: Seed synthetic data
+        run: psql -v ON_ERROR_STOP=1 -q -f scripts/init/01_schema_and_seed.sql
+
+      - name: dbt build (models + tests)
+        working-directory: dbt
+        run: dbt build --profiles-dir .
+
+      - name: Smoke tests
+        run: bash scripts/smoke.sh
+
+      - name: Export web dashboard data
         run: |
-          docker compose up -d postgres
-          
-      - name: Wait for PostgreSQL to be ready
-        run: |
-          # Wait for PostgreSQL to be healthy
-          echo "Waiting for PostgreSQL to be ready..."
-          timeout 60s bash -c 'until docker exec parcelflow_pg pg_isready -U parcelflow; do sleep 2; done'
-          echo "PostgreSQL is ready"
-      
-      - name: Run dbt models
-        run: |
-          docker compose run --rm dbt dbt run --profiles-dir .
-      
-      - name: Run dbt tests
-        run: |
-          docker compose run --rm dbt dbt test --profiles-dir .
-      
-      - name: Run smoke tests
-        run: |
-          # Execute smoke tests
-          chmod +x scripts/smoke.sh
-          docker compose up -d
-          sleep 10 # Give services time to start
-          ./scripts/smoke.sh
-          
-      - name: Cleanup
-        if: always()
-        run: docker compose down -v
+          bash scripts/export_web.sh docs/data.json
+          git diff --quiet docs/data.json \
+            || echo "::warning::docs/data.json changed. Run 'make web' locally and commit it."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parcelflow-web
+          path: docs/

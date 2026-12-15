@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ParcelFlow · simulador de última milla</title>
+<meta name="description" content="Simulación SQL-first de última milla con PostgreSQL y dbt: KPIs por bodega y pronóstico de 60 minutos, con datos sintéticos.">
+<style>
+  :root { --bg:#0f1419; --panel:#182029; --line:#2a3542; --text:#e6edf3; --muted:#8b98a5;
+          --accent:#4fa3ff; --ok:#3fb950; --warn:#d29922; --bad:#f85149; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f8fa; --panel:#fff; --line:#d0d7de; --text:#1f2328; --muted:#59636e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:1080px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:26px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .clockbar { display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  .clock { font-size:34px; font-variant-numeric:tabular-nums; font-weight:600; min-width:96px; }
+  input[type=range] { flex:1; min-width:200px; accent-color:var(--accent); }
+  button { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:8px 14px; font:inherit; cursor:pointer; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:16px; }
+  .card h3 { margin:0 0 10px; font-size:17px; display:flex; justify-content:space-between; }
+  .kpis { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+  .kpi .v { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .kpi .l { font-size:12px; color:var(--muted); }
+  .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin-top:10px; }
+  .bar > div { height:100%; background:var(--accent); }
+  .tag { font-size:12px; padding:2px 8px; border-radius:10px; border:1px solid var(--line); color:var(--muted); font-weight:400; }
+  .tag.alert { border-color:var(--bad); color:var(--bad); }
+  .events { margin:0; padding-left:18px; }
+  .muted { color:var(--muted); }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+  .tabs button { background:transparent; color:var(--text); border:1px solid var(--line); }
+  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  svg { width:100%; height:auto; display:block; }
+  .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+  .sw { display:inline-block; width:12px; height:12px; border-radius:2px; vertical-align:-1px; margin-right:5px; }
+  footer { color:var(--muted); font-size:13px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>ParcelFlow</h1>
+  <p class="sub">Simulación de última milla <b>SQL-first</b> (PostgreSQL + dbt): 3 bodegas, 24 vehículos y un pronóstico explicable de 60 minutos. Datos 100% sintéticos.</p>
+
+  <section class="panel">
+    <div class="clockbar">
+      <div><div class="muted">Reloj de la simulación · 1 de enero</div><div class="clock" id="clock">--:--</div></div>
+      <input type="range" id="slider" min="0" max="0" value="0" aria-label="Hora de la simulación">
+      <button id="play">▶ Reproducir</button>
+    </div>
+    <p class="muted" id="status" style="margin:10px 0 0"></p>
+  </section>
+
+  <section class="grid" id="cards"></section>
+
+  <section class="panel">
+    <h3 style="margin:0 0 8px">Pedidos por minuto: última hora y pronóstico de la próxima</h3>
+    <div class="tabs" id="tabs"></div>
+    <div id="chart"></div>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--muted)"></span>Pedidos reales (última hora)</span>
+      <span><span class="sw" style="background:var(--accent)"></span>Pronóstico</span>
+      <span><span class="sw" style="background:var(--warn)"></span>Lo que realmente pasó después</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h3 style="margin:0 0 8px">Eventos activos</h3>
+    <ul class="events" id="events"></ul>
+  </section>
+
+  <footer>
+    <p><b>Cómo se calcula.</b> Cada KPI es una vista de dbt que se evalúa "a la hora" del reloj de simulación: al mover el reloj cambian los pedidos visibles, su estado y las métricas, sin recalcular tablas. El pronóstico combina el ritmo de las últimas 2 horas (70%) con el promedio de la misma hora en los 6 días anteriores (30%). A tiempo = entregado dentro de la promesa de 30 minutos.</p>
+    <p>Esta página se genera con <code>scripts/export_web.sh</code> a partir de los modelos de dbt. Código: <a href="https://github.com/Crawbyte/ParcelFlow">github.com/Crawbyte/ParcelFlow</a></p>
+  </footer>
+</main>
+<script>
+const EVENT_NAMES = { depot_down: 'Bodega caída', route_closed: 'Rutas cerradas', weather_slowdown: 'Clima lento' };
+const SEV = { low: 'baja', medium: 'media', high: 'alta' };
+const fmtPct = v => v == null ? '—' : Math.round(v * 100) + '%';
+const fmtNum = v => v == null ? '—' : (+v).toFixed(1).replace('.', ',');
+let data, idx = 0, focus = -1, timer = null;
+
+fetch('data.json').then(r => r.json()).then(d => {
+  data = d;
+  const s = document.getElementById('slider');
+  s.max = d.snapshots.length - 1;
+  idx = d.snapshots.findIndex(x => x.clock === '09:00');
+  if (idx < 0) idx = 0;
+  s.value = idx;
+  s.oninput = () => { idx = +s.value; render(); };
+  document.getElementById('play').onclick = togglePlay;
+  const names = d.snapshots[0].warehouses.map(w => w.name);
+  const tabs = document.getElementById('tabs');
+  ['Todas', ...names].forEach((n, i) => {
+    const b = document.createElement('button');
+    b.textContent = n;
+    b.onclick = () => { focus = i - 1; render(); };
+    tabs.appendChild(b);
+  });
+  render();
+}).catch(() => { document.getElementById('status').textContent = 'No se pudo cargar data.json.'; });
+
+function togglePlay() {
+  const btn = document.getElementById('play');
+  if (timer) { clearInterval(timer); timer = null; btn.textContent = '▶ Reproducir'; return; }
+  btn.textContent = '❚❚ Pausa';
+  timer = setInterval(() => {
+    idx = (idx + 1) % data.snapshots.length;
+    document.getElementById('slider').value = idx;
+    render();
+  }, 1200);
+}
+
+function render() {
+  const s = data.snapshots[idx];
+  document.getElementById('clock').textContent = s.clock;
+  const st = s.status || {};
+  document.getElementById('status').textContent =
+    `Pedidos del día hasta ahora: ${(st.delivered||0)+(st.in_progress||0)+(st.preparing||0)} · entregados ${st.delivered||0} · en ruta ${st.in_progress||0} · en preparación ${st.preparing||0}`;
+
+  const active = new Set(s.events.filter(e => e.warehouse).map(e => e.warehouse));
+  document.getElementById('cards').innerHTML = s.warehouses.map(w => `
+    <div class="panel card">
+      <h3>${w.name} ${active.has(w.id) ? '<span class="tag alert">evento activo</span>' : `<span class="tag">${w.last60} pedidos/h</span>`}</h3>
+      <div class="kpis">
+        <div class="kpi"><div class="v">${fmtPct(w.sla)}</div><div class="l">a tiempo</div></div>
+        <div class="kpi"><div class="v">${fmtNum(w.cycle)}</div><div class="l">min por pedido</div></div>
+        <div class="kpi"><div class="v">${w.orders}</div><div class="l">pedidos hoy</div></div>
+        <div class="kpi"><div class="v">${fmtNum(w.prep)}</div><div class="l">min preparación</div></div>
+        <div class="kpi"><div class="v">${fmtNum(w.route)}</div><div class="l">min ruta</div></div>
+        <div class="kpi"><div class="v">${w.pending}</div><div class="l">ítems pendientes</div></div>
+      </div>
+      <div class="bar" title="Uso de capacidad"><div style="width:${Math.min(100, Math.round((w.util||0)*100))}%"></div></div>
+      <div class="l muted" style="font-size:12px;margin-top:4px">Uso de capacidad: ${fmtPct(w.util)} de ${w.capacity} ítems</div>
+    </div>`).join('');
+
+  document.querySelectorAll('#tabs button').forEach((b, i) => b.classList.toggle('on', i - 1 === focus));
+  const pick = arr => focus < 0 ? arr[0].map((_, k) => arr.reduce((a, r) => a + (+r[k]), 0)) : arr[focus].map(Number);
+  drawChart(pick(s.past), pick(s.forecast), pick(s.actual));
+
+  document.getElementById('events').innerHTML = s.events.length
+    ? s.events.map(e => `<li><b>${EVENT_NAMES[e.type] || e.type}</b> (severidad ${SEV[e.severity] || e.severity}), de ${e.from} a ${e.to}${e.warehouse ? ' en ' + s.warehouses.find(w => w.id === e.warehouse).name : ''}</li>`).join('')
+    : '<li class="muted">Ninguno a esta hora.</li>';
+}
+
+function drawChart(past, fc, act) {
+  const W = 960, H = 260, P = { l: 34, r: 10, t: 10, b: 26 };
+  const n = past.length + fc.length;
+  const max = Math.max(1, ...past, ...fc, ...act);
+  const x = i => P.l + (i + 0.5) * (W - P.l - P.r) / n;
+  const y = v => H - P.b - v / max * (H - P.t - P.b);
+  const bw = (W - P.l - P.r) / n * 0.7;
+  let g = '';
+  for (let t = 0; t <= max; t += Math.max(1, Math.ceil(max / 4))) {
+    g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/>` +
+         `<text x="${P.l - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${t}</text>`;
+  }
+  past.forEach((v, i) => { g += `<rect x="${x(i) - bw / 2}" y="${y(v)}" width="${bw}" height="${H - P.b - y(v)}" fill="var(--muted)" opacity=".55"/>`; });
+  act.forEach((v, i) => { const j = past.length + i; g += `<rect x="${x(j) - bw / 2}" y="${y(v)}" width="${bw}" height="${H - P.b - y(v)}" fill="var(--warn)" opacity=".45"/>`; });
+  const pts = fc.map((v, i) => `${x(past.length + i)},${y(v)}`).join(' ');
+  g += `<polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="3"/>`;
+  const nowX = (x(past.length - 1) + x(past.length)) / 2;
+  g += `<line x1="${nowX}" x2="${nowX}" y1="${P.t}" y2="${H - P.b}" stroke="var(--text)" stroke-dasharray="4 4"/>` +
+       `<text x="${nowX}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--text)">ahora</text>` +
+       `<text x="${P.l}" y="${H - 8}" font-size="11" fill="var(--muted)">−60 min</text>` +
+       `<text x="${W - P.r}" y="${H - 8}" text-anchor="end" font-size="11" fill="var(--muted)">+60 min</text>`;
+  const fcSum = fc.reduce((a, b) => a + b, 0), actSum = act.reduce((a, b) => a + b, 0);
+  document.getElementById('chart').innerHTML =
+    `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Pedidos por minuto">${g}</svg>` +
+    `<p class="muted" style="margin:6px 0">Próximos 60 minutos: pronóstico ${fmtNum(fcSum)} pedidos · ocurrieron ${actSum}.</p>`;
+}
+</script>
+</body>
+</html>

@@ -4,10 +4,9 @@ parcelflow:
     dev:
       type: postgres
       host: "{{ env_var('DBT_HOST', 'postgres') }}"
+      port: "{{ env_var('DBT_PORT', '5432') | int }}"
       user: "{{ env_var('DBT_USER', 'parcelflow') }}"
       password: "{{ env_var('DBT_PASSWORD', 'parcelflow') }}"
       dbname: "{{ env_var('DBT_DBNAME', 'parcelflow') }}"
       schema: "{{ env_var('DBT_SCHEMA', 'marts') }}"
-      port: 5432
       threads: 4
-      keepalives_idle: 0

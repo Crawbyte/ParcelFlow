@@ -1,95 +1,43 @@
 #!/usr/bin/env bash
+# Smoke tests against a running, seeded and built database.
+# Connection comes from the standard PG* variables (defaults: localhost:5432, parcelflow/parcelflow),
+# or set PSQL to another client command, e.g. PSQL="docker compose exec -T postgres psql -U parcelflow -d parcelflow".
 set -euo pipefail
 
-# Default connection string
-PGURL=${PGURL:-"postgresql://parcelflow:parcelflow@localhost:5432/parcelflow"}
+export PGHOST="${PGHOST:-localhost}" PGPORT="${PGPORT:-5432}" PGUSER="${PGUSER:-parcelflow}" \
+       PGPASSWORD="${PGPASSWORD:-parcelflow}" PGDATABASE="${PGDATABASE:-parcelflow}"
+PSQL="${PSQL:-psql}"
+q() { $PSQL -v ON_ERROR_STOP=1 -tAc "$1"; }
+fail() { echo "FAIL: $1"; exit 1; }
 
-echo "🔥 Running ParcelFlow smoke tests..."
-echo "--------------------------------"
+echo "ParcelFlow smoke tests"
 
-# Test 1: PostgreSQL connection
-echo "Test 1: PostgreSQL connection"
-if PGPASSWORD=parcelflow psql -h localhost -U parcelflow -d parcelflow -c "SELECT 1" > /dev/null; then
-  echo "✅ Connection to PostgreSQL successful"
-else
-  echo "❌ Failed to connect to PostgreSQL"
-  exit 1
-fi
+[ "$(q 'select 1')" = "1" ] || fail "cannot connect to Postgres"
+echo "ok   connection"
 
-# Test 2: Check raw.raw_orders has rows
-echo "Test 2: Check raw.raw_orders has rows"
-ORDER_COUNT=$(PGPASSWORD=parcelflow psql -h localhost -U parcelflow -d parcelflow -t -c "SELECT COUNT(*) FROM raw.raw_orders")
-ORDER_COUNT=$(echo $ORDER_COUNT | xargs)  # Trim whitespace
+orders=$(q 'select count(*) from raw.raw_orders')
+[ "$orders" -gt 0 ] || fail "raw.raw_orders is empty"
+echo "ok   raw.raw_orders has $orders rows"
 
-if [ "$ORDER_COUNT" -gt 0 ]; then
-  echo "✅ raw.raw_orders has $ORDER_COUNT rows"
-else
-  echo "❌ raw.raw_orders has no rows"
-  exit 1
-fi
+cols=$(q "select count(*) from information_schema.columns
+          where table_schema = 'marts' and table_name = 'agg_kpis_warehouse'
+            and column_name in ('sla_rate', 'utilization')")
+[ "$cols" -eq 2 ] || fail "marts.agg_kpis_warehouse is missing sla_rate or utilization"
+echo "ok   marts.agg_kpis_warehouse has its KPI columns"
 
-# Test 3: Check marts.agg_kpis_warehouse exists with expected columns
-echo "Test 3: Check marts.agg_kpis_warehouse exists and has expected columns"
-WAREHOUSE_COLS=$(PGPASSWORD=parcelflow psql -h localhost -U parcelflow -d parcelflow -t -c "
-  SELECT COUNT(*) 
-  FROM information_schema.columns 
-  WHERE table_schema = 'marts' 
-    AND table_name = 'agg_kpis_warehouse' 
-    AND column_name IN ('sla_rate', 'utilization')
-")
-WAREHOUSE_COLS=$(echo $WAREHOUSE_COLS | xargs)
+before_clock=$(q 'select current_sim_time from control.sim_time')
+first_before=$(q 'select min(ts) from marts.fct_forecast_minute')
+orders_before=$(q 'select count(*) from marts.fct_orders')
+trap 'q "update control.sim_time set current_sim_time = '"'"'$before_clock'"'"'" >/dev/null' EXIT
 
-if [ "$WAREHOUSE_COLS" -eq 2 ]; then
-  echo "✅ marts.agg_kpis_warehouse exists with expected columns"
-else
-  echo "❌ marts.agg_kpis_warehouse missing expected columns"
-  exit 1
-fi
+q "update control.sim_time set current_sim_time = current_sim_time + interval '30 minutes'" >/dev/null
+first_after=$(q 'select min(ts) from marts.fct_forecast_minute')
+orders_after=$(q 'select count(*) from marts.fct_orders')
 
-# Test 4: Check marts.fct_forecast_minute returns rows
-echo "Test 4: Check marts.fct_forecast_minute has rows"
-FORECAST_COUNT=$(PGPASSWORD=parcelflow psql -h localhost -U parcelflow -d parcelflow -t -c "
-  SELECT COUNT(*) FROM marts.fct_forecast_minute
-")
-FORECAST_COUNT=$(echo $FORECAST_COUNT | xargs)
+[ "$(q "select timestamp '$first_after' - timestamp '$first_before' = interval '30 minutes'")" = "t" ] \
+  || fail "forecast did not move with the clock ($first_before -> $first_after)"
+echo "ok   forecast window moved with the clock ($first_before -> $first_after)"
+[ "$orders_after" -ge "$orders_before" ] || fail "fewer orders after moving the clock forward"
+echo "ok   orders as of the clock: $orders_before -> $orders_after"
 
-if [ "$FORECAST_COUNT" -gt 0 ]; then
-  echo "✅ marts.fct_forecast_minute has $FORECAST_COUNT rows"
-else
-  echo "❌ marts.fct_forecast_minute has no rows"
-  exit 1
-fi
-
-# Test 5: Move clock forward and verify that forecast updates
-echo "Test 5: Move clock and verify forecast updates"
-CURRENT_TIME=$(PGPASSWORD=parcelflow psql -h localhost -U parcelflow -d parcelflow -t -c "
-  SELECT current_sim_time FROM control.sim_time
-")
-CURRENT_TIME=$(echo $CURRENT_TIME | xargs)
-
-# Move clock 30 minutes forward
-NEW_TIME=$(PGPASSWORD=parcelflow psql -h localhost -U parcelflow -d parcelflow -t -c "
-  UPDATE control.sim_time 
-  SET current_sim_time = current_sim_time + interval '30 minutes'
-  RETURNING current_sim_time
-")
-NEW_TIME=$(echo $NEW_TIME | xargs)
-
-echo "Clock moved from $CURRENT_TIME to $NEW_TIME"
-
-# Check if forecast has updated
-UPDATED_FORECAST=$(PGPASSWORD=parcelflow psql -h localhost -U parcelflow -d parcelflow -t -c "
-  SELECT COUNT(*) FROM marts.fct_forecast_minute 
-  WHERE forecast_time > '$CURRENT_TIME'
-")
-UPDATED_FORECAST=$(echo $UPDATED_FORECAST | xargs)
-
-if [ "$UPDATED_FORECAST" -gt 0 ]; then
-  echo "✅ Forecast updated after clock change with $UPDATED_FORECAST new rows"
-else
-  echo "❌ Forecast did not update after clock change"
-  exit 1
-fi
-
-echo "--------------------------------"
-echo "🎉 All smoke tests passed!"
+echo "All smoke tests passed"
