@@ -2,9 +2,11 @@
 
 [![ParcelFlow CI](https://github.com/Crawbyte/ParcelFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/Crawbyte/ParcelFlow/actions/workflows/ci.yml)
 
-**ES** · Simulación de última milla explicable y **SQL-first** con PostgreSQL + dbt, con un tablero web estático. Datos 100% sintéticos, sin NDA.
+**ES** · Simulación de última milla explicable y **SQL-first** con PostgreSQL + dbt, con un tablero web estático. Datos 100% sintéticos.
 
-**EN** · Explainable, **SQL-first** last-mile simulation with PostgreSQL + dbt and a static web dashboard. 100% synthetic data, NDA-free.
+**EN** · Explainable, **SQL-first** last-mile simulation with PostgreSQL + dbt and a static web dashboard. 100% synthetic data.
+
+<img width="1070" height="735" alt="image" src="https://github.com/user-attachments/assets/91310756-1c21-49c1-8f2f-b0ca3c6dcd54" />
 
 ---
 
