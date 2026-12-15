@@ -6,6 +6,8 @@
 
 **EN** · Explainable, **SQL-first** last-mile simulation with PostgreSQL + dbt and a static web dashboard. 100% synthetic data.
 
+**Tablero en vivo / Live dashboard:** https://crawbyte.github.io/ParcelFlow/
+
 <img width="1070" height="735" alt="image" src="https://github.com/user-attachments/assets/91310756-1c21-49c1-8f2f-b0ca3c6dcd54" />
 
 ---
@@ -46,6 +48,8 @@ docs/                                 tablero web estático (GitHub Pages)
 ```
 
 ## Tablero web / Web dashboard
+
+En vivo: [crawbyte.github.io/ParcelFlow](https://crawbyte.github.io/ParcelFlow/).
 
 `docs/index.html` lee `docs/data.json` y muestra el día simulado con un control de hora:
 
